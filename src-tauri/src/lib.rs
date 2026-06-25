@@ -377,7 +377,8 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
         .run(|app_handle, event| {
-            // macOS: files opened via Finder / "Open With" arrive as Apple Events
+            // macOS only: files opened via Finder / "Open With" arrive as Apple Events
+            #[cfg(target_os = "macos")]
             if let tauri::RunEvent::Opened { urls } = event {
                 for url in urls {
                     if url.scheme() == "file" {
@@ -388,5 +389,7 @@ pub fn run() {
                     }
                 }
             }
+            #[cfg(not(target_os = "macos"))]
+            let _ = (app_handle, event);
         });
 }
