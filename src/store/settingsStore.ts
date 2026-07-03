@@ -12,6 +12,7 @@ interface Settings {
   editorTheme: EditorTheme;
   vaultPath: string;
   sidebarWidth: number;
+  chatWidth: number;
   fontSize: number;
   editorMode: EditorMode;
   outlineVisible: boolean;
@@ -32,6 +33,7 @@ interface SettingsStore extends Settings {
   setEditorTheme: (theme: EditorTheme) => void;
   setVaultPath: (path: string) => void;
   setSidebarWidth: (w: number) => void;
+  setChatWidth: (w: number) => void;
   setFontSize: (s: number) => void;
   setEditorMode: (m: EditorMode) => void;
   setOutlineVisible: (v: boolean) => void;
@@ -54,6 +56,7 @@ export const useSettingsStore = create<SettingsStore>()(
       editorTheme: "dark",
       vaultPath: "",
       sidebarWidth: 240,
+      chatWidth: 300,
       fontSize: 15,
       editorMode: "wysiwyg",
       outlineVisible: false,
@@ -71,6 +74,7 @@ export const useSettingsStore = create<SettingsStore>()(
       setEditorTheme: (editorTheme) => set({ editorTheme }),
       setVaultPath: (path) => set({ vaultPath: path }),
       setSidebarWidth: (sidebarWidth) => set({ sidebarWidth }),
+      setChatWidth: (chatWidth) => set({ chatWidth }),
       setFontSize: (fontSize) => set({ fontSize }),
       setEditorMode: (editorMode) => set({ editorMode }),
       setOutlineVisible: (outlineVisible) => set({ outlineVisible }),

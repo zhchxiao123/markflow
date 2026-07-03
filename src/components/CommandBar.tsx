@@ -54,9 +54,18 @@ export function CommandBar({ visible, selectedText, onClose, onInsert }: Command
         ? `${promptText}\n\n---\n${selectedText}`
         : promptText;
 
+      const base = `You are an AI writing assistant embedded in Markflow, a Markdown editor.
+You help users write, edit, and improve their documents.
+Always respond in the same language the user writes in.
+When editing text, output ONLY the revised text without explanation unless asked.`;
+      const systemPrompt = currentContent
+        ? `${base}\n\nThe user's current document:\n\`\`\`markdown\n${currentContent.slice(0, 8000)}\n\`\`\``
+        : base;
+
       await streamCompletion({
+        systemPrompt,
+        history: [],
         userPrompt,
-        context: currentContent,
         onChunk: (chunk) => setOutput((prev) => prev + chunk),
       });
     } catch (e: any) {

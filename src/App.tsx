@@ -12,6 +12,7 @@ import { ChatSidebar } from "./components/ChatSidebar";
 import { HistoryPanel } from "./components/HistoryPanel";
 import { useSettingsStore } from "./store/settingsStore";
 import { useFileStore } from "./store/fileStore";
+import { useChatStore } from "./store/chatStore";
 import { useFileSystem } from "./hooks/useFileSystem";
 import "./styles/globals.css";
 
@@ -22,6 +23,7 @@ function App() {
   const [historyVisible, setHistoryVisible] = useState(false);
   const [selectedText, setSelectedText] = useState("");
   const [dragging, setDragging] = useState(false);
+  const [chatDragging, setChatDragging] = useState(false);
   const [dropHighlight, setDropHighlight] = useState(false);
 
   const {
@@ -29,6 +31,8 @@ function App() {
     vaultPath,
     sidebarWidth,
     setSidebarWidth,
+    chatWidth,
+    setChatWidth,
     outlineVisible,
     setOutlineVisible,
     focusMode,
@@ -39,8 +43,11 @@ function App() {
   } = useSettingsStore();
   const { currentFilePath, currentContent } = useFileStore();
   const { refreshVault, openFileByPath } = useFileSystem();
+  const { init: initChatStore } = useChatStore();
   const dragStartX = useRef(0);
   const dragStartW = useRef(0);
+  const chatDragStartX = useRef(0);
+  const chatDragStartW = useRef(0);
 
   // Apply theme
   useEffect(() => {
@@ -58,12 +65,25 @@ function App() {
     el.textContent = customCss;
   }, [customCss]);
 
+  // Load chat sessions from disk
+  useEffect(() => { initChatStore(); }, []);
+
   // Restore vault on startup
   useEffect(() => {
     if (vaultPath) refreshVault(vaultPath);
   }, []);
 
-  // Open file passed by the OS (double-click / "Open With" / default app)
+  // Open file passed by the OS (double-click / "Open With" / default app).
+  // Two paths:
+  //   1. Cold launch — RunEvent::Opened fires before the webview is ready, so the
+  //      Rust side stores the path in PendingFile state. We query it once on mount.
+  //   2. Hot launch  — app is already running; Rust emits "open-file" directly.
+  useEffect(() => {
+    invoke<string | null>("get_startup_file").then((path) => {
+      if (path) openFileByPath(path);
+    });
+  }, []);
+
   useEffect(() => {
     let unlisten: (() => void) | undefined;
     listen<string>("open-file", (event) => {
@@ -125,23 +145,6 @@ function App() {
     return () => window.removeEventListener("markflow:saved", handler);
   }, [currentFilePath, currentContent, vaultPath]);
 
-  async function handleExportHTML() {
-    if (!currentFilePath) return;
-    const editorEl = document.querySelector(".milkdown");
-    const html = editorEl ? editorEl.innerHTML : `<pre>${currentContent}</pre>`;
-    const title = currentFilePath.split("/").pop() ?? "document";
-    const full = `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${title}</title>
-<style>body{max-width:720px;margin:40px auto;font-family:system-ui,sans-serif;line-height:1.7;color:#222}pre{background:#f5f5f5;padding:16px;border-radius:6px;overflow-x:auto}img{max-width:100%}</style>
-</head><body>${html}</body></html>`;
-    const outPath = currentFilePath.replace(/\.md$/, ".html");
-    try {
-      await invoke("write_file", { path: outPath, content: full });
-      alert(`Exported to:\n${outPath}`);
-    } catch (e) {
-      alert(`Export failed: ${e}`);
-    }
-  }
-
   const onResizeStart = useCallback(
     (e: React.MouseEvent) => {
       e.preventDefault();
@@ -168,13 +171,40 @@ function App() {
     };
   }, [dragging]);
 
+  const onChatResizeStart = useCallback(
+    (e: React.MouseEvent) => {
+      e.preventDefault();
+      chatDragStartX.current = e.clientX;
+      chatDragStartW.current = chatWidth;
+      setChatDragging(true);
+    },
+    [chatWidth]
+  );
+
+  useEffect(() => {
+    if (!chatDragging) return;
+    const onMove = (e: MouseEvent) => {
+      // Dragging left = chat wider; dragging right = chat narrower
+      const delta = e.clientX - chatDragStartX.current;
+      const next = Math.min(520, Math.max(260, chatDragStartW.current - delta));
+      setChatWidth(next);
+    };
+    const onUp = () => setChatDragging(false);
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", onUp);
+    return () => {
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", onUp);
+    };
+  }, [chatDragging]);
+
   // Right panel: outline OR chat (mutually exclusive)
   const rightPanel = chatVisible ? "chat" : outlineVisible ? "outline" : null;
 
   return (
     <div
       className={`app-layout theme-${editorTheme}${focusMode ? " focus-mode" : ""}`}
-      style={{ cursor: dragging ? "col-resize" : undefined }}
+      style={{ cursor: (dragging || chatDragging) ? "col-resize" : undefined }}
     >
       {dropHighlight && (
         <div className="drop-overlay">
@@ -203,17 +233,9 @@ function App() {
           {currentFilePath && (
             <>
               <button className="topbar-btn" onClick={() => setHistoryVisible(true)} title="Version history">⟲</button>
-              <div className="export-group">
-                <button className="topbar-btn" onClick={() => window.print()} title="Export PDF">PDF</button>
-                <button className="topbar-btn" onClick={handleExportHTML} title="Export HTML">HTML</button>
-              </div>
+              <button className="topbar-btn" onClick={() => window.print()} title="Export PDF">PDF</button>
             </>
           )}
-          <button
-            className="topbar-btn"
-            onClick={() => { setSelectedText(window.getSelection()?.toString() ?? ""); setCommandBarVisible(true); }}
-            title="AI Commands (⌘K)"
-          >✦ AI</button>
           <button className="topbar-btn" onClick={() => setSettingsVisible(true)} title="Settings (⌘,)">⚙</button>
         </div>
       </div>
@@ -225,7 +247,15 @@ function App() {
           onAICommand={(text) => { setSelectedText(text); setCommandBarVisible(true); }}
         />
         {rightPanel === "outline" && <OutlinePanel visible={true} />}
-        {rightPanel === "chat" && <ChatSidebar visible={true} />}
+        {rightPanel === "chat" && (
+          <>
+            <div
+              className={`resize-handle${chatDragging ? " dragging" : ""}`}
+              onMouseDown={onChatResizeStart}
+            />
+            <ChatSidebar visible={true} width={chatWidth} />
+          </>
+        )}
       </div>
 
       <QuickSwitcher

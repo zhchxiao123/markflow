@@ -1,5 +1,7 @@
 import { useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
 import { useSettingsStore, type EditorTheme } from "../store/settingsStore";
+import { useFileStore } from "../store/fileStore";
 import { CLAUDE_MODELS } from "../types";
 
 interface SettingsProps {
@@ -26,6 +28,7 @@ export function Settings({ visible, onClose }: SettingsProps) {
     ghostTextEnabled, setGhostTextEnabled,
     customCss, setCustomCss,
   } = useSettingsStore();
+  const { currentFilePath } = useFileStore();
 
   const [keyInput, setKeyInput] = useState(claudeApiKey);
   const [ollamaInput, setOllamaInput] = useState(ollamaUrl);
@@ -37,6 +40,23 @@ export function Settings({ visible, onClose }: SettingsProps) {
     setOllamaUrl(ollamaInput);
     setOllamaModel(ollamaModelInput);
     onClose();
+  }
+
+  async function handleExportHTML() {
+    if (!currentFilePath) return;
+    const editorEl = document.querySelector(".milkdown");
+    const html = editorEl ? editorEl.innerHTML : "";
+    const title = currentFilePath.split("/").pop() ?? "document";
+    const full = `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${title}</title>
+<style>body{max-width:720px;margin:40px auto;font-family:system-ui,sans-serif;line-height:1.7;color:#222}pre{background:#f5f5f5;padding:16px;border-radius:6px;overflow-x:auto}code{background:#f5f5f5;padding:2px 6px;border-radius:3px}img{max-width:100%}blockquote{border-left:3px solid #ccc;margin:0;padding-left:16px;color:#555}</style>
+</head><body>${html}</body></html>`;
+    const outPath = currentFilePath.replace(/\.md$/, ".html");
+    try {
+      await invoke("write_file", { path: outPath, content: full });
+      alert(`Exported to:\n${outPath}`);
+    } catch (e) {
+      alert(`Export failed: ${e}`);
+    }
   }
 
   if (!visible) return null;
@@ -190,6 +210,31 @@ export function Settings({ visible, onClose }: SettingsProps) {
             rows={6}
             spellCheck={false}
           />
+        </section>
+
+        {/* Export */}
+        <section className="settings-section">
+          <h3>Export</h3>
+          <p className="settings-hint">Export the current document. PDF uses the system print dialog (Save as PDF on macOS).</p>
+          <div className="export-btns">
+            <button
+              className="action-btn"
+              onClick={() => { onClose(); setTimeout(() => window.print(), 100); }}
+              disabled={!currentFilePath}
+            >
+              PDF (Print)
+            </button>
+            <button
+              className="action-btn"
+              onClick={handleExportHTML}
+              disabled={!currentFilePath}
+            >
+              Export HTML
+            </button>
+          </div>
+          {!currentFilePath && (
+            <p className="settings-hint" style={{ marginTop: 6 }}>Open a file to enable export.</p>
+          )}
         </section>
 
         <div className="settings-footer">

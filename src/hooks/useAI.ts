@@ -1,9 +1,14 @@
 import { useSettingsStore } from "../store/settingsStore";
 
+interface HistoryMessage {
+  role: "user" | "assistant";
+  content: string;
+}
+
 interface AIRequestOptions {
-  systemPrompt?: string;
+  systemPrompt: string;
+  history: HistoryMessage[];
   userPrompt: string;
-  context?: string;
   maxTokens?: number;
   onChunk?: (chunk: string) => void;
 }
@@ -13,17 +18,39 @@ export function useAI() {
 
   const isOllama = !selectedModel.startsWith("claude");
 
-  async function streamCompletion({ systemPrompt, userPrompt, context, maxTokens = 4096, onChunk }: AIRequestOptions): Promise<string> {
-    const system = systemPrompt ?? buildSystemPrompt(context);
-
+  async function streamCompletion({
+    systemPrompt,
+    history,
+    userPrompt,
+    maxTokens = 4096,
+    onChunk,
+  }: AIRequestOptions): Promise<string> {
     if (isOllama) {
-      return streamOllama({ system, userPrompt, maxTokens, onChunk });
+      return streamOllama({ system: systemPrompt, history, userPrompt, maxTokens, onChunk });
     }
-    return streamClaude({ system, userPrompt, maxTokens, onChunk });
+    return streamClaude({ system: systemPrompt, history, userPrompt, maxTokens, onChunk });
   }
 
-  async function streamClaude({ system, userPrompt, maxTokens, onChunk }: { system: string; userPrompt: string; maxTokens: number; onChunk?: (c: string) => void }): Promise<string> {
-    if (!claudeApiKey) throw new Error("Claude API key is not set. Go to Settings to add your key.");
+  async function streamClaude({
+    system,
+    history,
+    userPrompt,
+    maxTokens,
+    onChunk,
+  }: {
+    system: string;
+    history: HistoryMessage[];
+    userPrompt: string;
+    maxTokens: number;
+    onChunk?: (c: string) => void;
+  }): Promise<string> {
+    if (!claudeApiKey)
+      throw new Error("Claude API key is not set. Go to Settings to add your key.");
+
+    const messages = [
+      ...history.map((m) => ({ role: m.role, content: m.content })),
+      { role: "user" as const, content: userPrompt },
+    ];
 
     const res = await fetch("https://api.anthropic.com/v1/messages", {
       method: "POST",
@@ -37,7 +64,7 @@ export function useAI() {
         max_tokens: maxTokens,
         stream: true,
         system,
-        messages: [{ role: "user", content: userPrompt }],
+        messages,
       }),
     });
 
@@ -49,7 +76,25 @@ export function useAI() {
     return readSSEStream(res, onChunk);
   }
 
-  async function streamOllama({ system, userPrompt, maxTokens, onChunk }: { system: string; userPrompt: string; maxTokens: number; onChunk?: (c: string) => void }): Promise<string> {
+  async function streamOllama({
+    system,
+    history,
+    userPrompt,
+    maxTokens,
+    onChunk,
+  }: {
+    system: string;
+    history: HistoryMessage[];
+    userPrompt: string;
+    maxTokens: number;
+    onChunk?: (c: string) => void;
+  }): Promise<string> {
+    const messages = [
+      { role: "system", content: system },
+      ...history.map((m) => ({ role: m.role, content: m.content })),
+      { role: "user", content: userPrompt },
+    ];
+
     const res = await fetch(`${ollamaUrl}/api/chat`, {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -57,10 +102,7 @@ export function useAI() {
         model: ollamaModel || "llama3.2",
         stream: true,
         options: { num_predict: maxTokens },
-        messages: [
-          { role: "system", content: system },
-          { role: "user", content: userPrompt },
-        ],
+        messages,
       }),
     });
 
@@ -88,16 +130,6 @@ export function useAI() {
   }
 
   return { streamCompletion, isReady: isOllama || !!claudeApiKey };
-}
-
-function buildSystemPrompt(context?: string): string {
-  const base = `You are an AI writing assistant embedded in Markflow, a Markdown editor.
-You help users write, edit, and improve their documents.
-Always respond in the same language the user writes in.
-When editing text, output ONLY the revised text without explanation unless asked.`;
-
-  if (!context) return base;
-  return `${base}\n\nThe user's current document:\n\`\`\`markdown\n${context.slice(0, 8000)}\n\`\`\``;
 }
 
 async function readSSEStream(res: Response, onChunk?: (c: string) => void): Promise<string> {

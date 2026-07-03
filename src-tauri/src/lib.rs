@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::Path;
-use tauri::Emitter;
+use tauri::{Emitter, Manager};
 
 #[derive(Serialize, Deserialize, Debug)]
 pub struct FileEntry {
@@ -341,20 +341,31 @@ fn is_md(path: &str) -> bool {
     path.ends_with(".md") || path.ends_with(".markdown")
 }
 
+// Holds the file path passed at cold launch so the frontend can fetch it after mounting.
+struct PendingFile(std::sync::Mutex<Option<String>>);
+
+#[tauri::command]
+fn get_startup_file(state: tauri::State<'_, PendingFile>) -> Option<String> {
+    state.0.lock().unwrap().take()
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_dialog::init())
+        .manage(PendingFile(std::sync::Mutex::new(None)))
         .setup(|app| {
             // Windows / Linux: file path arrives as a CLI argument
             let args: Vec<String> = std::env::args().skip(1).collect();
             if let Some(arg) = args.into_iter().find(|a| is_md(a) && Path::new(a).exists()) {
+                // Store for the frontend to retrieve on mount (cold-launch safety net)
+                *app.state::<PendingFile>().0.lock().unwrap() = Some(arg.clone());
+                // Also emit with a delay for belt-and-suspenders
                 let handle = app.handle().clone();
                 std::thread::spawn(move || {
-                    // Small delay to let the webview finish loading
-                    std::thread::sleep(std::time::Duration::from_millis(600));
+                    std::thread::sleep(std::time::Duration::from_millis(500));
                     let _ = handle.emit("open-file", arg);
                 });
             }
@@ -373,6 +384,7 @@ pub fn run() {
             save_version,
             list_versions,
             scan_tags,
+            get_startup_file,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
@@ -382,9 +394,22 @@ pub fn run() {
             if let tauri::RunEvent::Opened { urls } = event {
                 for url in urls {
                     if url.scheme() == "file" {
-                        let path = url.path().to_string();
-                        if is_md(&path) {
-                            let _ = app_handle.emit("open-file", path);
+                        // to_file_path() correctly decodes percent-encoded Unicode paths;
+                        // url.path() would leave them encoded and the read_file command would fail.
+                        if let Ok(file_path) = url.to_file_path() {
+                            let path = file_path.to_string_lossy().to_string();
+                            if is_md(&path) {
+                                // Store for cold-launch retrieval by the frontend
+                                if let Some(state) = app_handle.try_state::<PendingFile>() {
+                                    *state.0.lock().unwrap() = Some(path.clone());
+                                }
+                                // Emit for the hot-launch case (webview already loaded)
+                                let handle = app_handle.clone();
+                                std::thread::spawn(move || {
+                                    std::thread::sleep(std::time::Duration::from_millis(500));
+                                    let _ = handle.emit("open-file", path);
+                                });
+                            }
                         }
                     }
                 }

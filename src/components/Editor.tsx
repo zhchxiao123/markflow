@@ -3,6 +3,7 @@ import { Milkdown, MilkdownProvider, useEditor, useInstance } from "@milkdown/re
 import { Crepe } from "@milkdown/crepe";
 import { listenerCtx } from "@milkdown/kit/plugin/listener";
 import { remarkPluginsCtx, editorViewCtx } from "@milkdown/core";
+import { insert } from "@milkdown/utils";
 import { writeFile } from "@tauri-apps/plugin-fs";
 import "@milkdown/crepe/theme/common/style.css";
 import "@milkdown/crepe/theme/classic-dark.css";
@@ -71,10 +72,8 @@ function EditorCore({ initialContent, onWikiClick }: { initialContent: string; o
       const instance = getInstance();
       if (!instance) return;
       instance.action((ctx) => {
-        const view = ctx.get(editorViewCtx);
-        const { state, dispatch } = view;
-        dispatch(state.tr.insertText(text, state.selection.from, state.selection.to));
-        view.focus();
+        insert(text)(ctx);
+        ctx.get(editorViewCtx).focus();
       });
     };
     window.addEventListener("markflow:insert", handler);
@@ -247,6 +246,7 @@ export function Editor({ onAICommand: _onAICommand }: EditorProps) {
         await streamCompletion({
           systemPrompt:
             "You are an inline writing assistant. Continue the user's text naturally with 1-2 sentences. Output ONLY the continuation text, no explanation, no markdown syntax, no quotes.",
+          history: [],
           userPrompt: lastLines,
           maxTokens: 80,
           onChunk: (c) => { result += c; },
